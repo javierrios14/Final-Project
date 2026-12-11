@@ -42,13 +42,15 @@ annual_returns <- adjusted_prices |>
   mutate(annual_return = (end_price - start_price) / start_price * 100)
 
 # ---- Merge fundamentals with annual returns ----------------------------------
-# NOTE (known limitation): this joins on ticker only, so each annual return is
-# matched with fundamentals from every available year rather than the same
-# year. A stricter version would parse the year from Period.Ending and join
-# on ticker + year; that changes the results, so it is left as future work
-# rather than silently changing the reported findings.
+# Join on ticker AND year: each annual return is matched only with that same
+# year's fundamentals. (The original class version joined on ticker only,
+# duplicating every return across all years of fundamentals; fixing this
+# shrank n from 8,871 to 1,289 and changed the findings - see README.)
+fundamentals <- fundamentals |>
+  mutate(year = format(as.Date(Period.Ending), "%Y"))
+
 stocks <- annual_returns |>
-  inner_join(fundamentals, by = c("symbol" = "Ticker.Symbol")) |>
+  inner_join(fundamentals, by = c("symbol" = "Ticker.Symbol", "year" = "year")) |>
   select(-Period.Ending)
 
 # ---- Select model variables ----------------------------------------------------
