@@ -1,0 +1,5 @@
+.Rhistory
+.RData
+.Rproj.user/
+prices-split-adjusted.csv
+securities.csv

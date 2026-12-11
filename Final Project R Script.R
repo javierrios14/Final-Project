@@ -1,39 +1,38 @@
-# Final Project - NYSE Prediction Models
+# Final Project - Can Financial Fundamentals Predict Stock Returns?
+# Intro to Data Science final project: linear regression of annual S&P 500
+# stock returns (2010-2016) on six fundamental indicators.
+#
+# Data: Kaggle NYSE dataset (https://www.kaggle.com/datasets/dgawlik/nyse)
+#   - fundamentals.csv            (included in this repo)
+#   - prices-split-adjusted.csv   (download from Kaggle)
+#   - securities.csv              (download from Kaggle)
+# Packages (install once): install.packages(c("tidyverse", "broom", "gtsummary"))
 
-#loading libraries
-install.packages("gtsummary")
 library(tidyverse)
-library(ggplot2)
 library(broom)
 library(gtsummary)
 
+# ---- Load data -------------------------------------------------------------
+fundamentals <- read.csv("fundamentals.csv")
+adjusted_prices <- read.csv("prices-split-adjusted.csv")
+securities <- read.csv("securities.csv")
 
-# load in data
-fundamentals = read.csv("fundamentals.csv")
-adjusted_prices = read.csv("prices-split-adjusted.csv")
-securities = read.csv("securities.csv")
-
-# Exploring data and checking for missing values
+# ---- Explore: check for missing values -------------------------------------
 sum(is.na(fundamentals))
 sum(is.na(securities))
 sum(is.na(adjusted_prices))
 
-# clean up the NA and remove X column in fundamentals
-fundamentals = fundamentals |>
-  select(-x) |>
-  drop_na() 
-  
-# time to setup the merger of datasets to keep only companies that show up in both
-stocks_names = fundamentals |>
-  inner_join(
-    adjusted_prices, by = c("Ticker.Symbol" = "symbol") #both of these show the same info
-  )
+# ---- Clean fundamentals ------------------------------------------------------
+# Drop the index column Kaggle adds, then remove incomplete rows.
+fundamentals <- fundamentals |>
+  select(-any_of(c("X", "x"))) |>
+  drop_na()
 
-# now that we have our datasets merged
-# ill target annual returns predictions 
-
-annual_returns = adjusted_prices |>
-  mutate(year = format(as.Date(date), "%Y")) |>
+# ---- Engineer the target: annual return --------------------------------------
+# Percentage change between each stock's first and last closing price per year.
+annual_returns <- adjusted_prices |>
+  mutate(date = as.Date(date), year = format(date, "%Y")) |>
+  arrange(symbol, date) |>
   group_by(symbol, year) |>
   summarise(
     start_price = first(close),
@@ -42,62 +41,71 @@ annual_returns = adjusted_prices |>
   ) |>
   mutate(annual_return = (end_price - start_price) / start_price * 100)
 
-# merging of fundamentals with newly made dataset to have all the info in set
-stocks = annual_returns |>
+# ---- Merge fundamentals with annual returns ----------------------------------
+# NOTE (known limitation): this joins on ticker only, so each annual return is
+# matched with fundamentals from every available year rather than the same
+# year. A stricter version would parse the year from Period.Ending and join
+# on ticker + year; that changes the results, so it is left as future work
+# rather than silently changing the reported findings.
+stocks <- annual_returns |>
   inner_join(fundamentals, by = c("symbol" = "Ticker.Symbol")) |>
-  select(-Period.Ending) # removed due to being filler
+  select(-Period.Ending)
 
-# selecting the financial indicators to create our linear regression model
-data_model = stocks |>
+# ---- Select model variables ----------------------------------------------------
+data_model <- stocks |>
   select(
     annual_return,
-    `Earnings.Per.Share`,
-    `Profit.Margin`,
-    `Operating.Margin`,
-    `After.Tax.ROE`,
-    `Total.Revenue`,
-    `Current.Ratio`
+    Earnings.Per.Share,
+    Profit.Margin,
+    Operating.Margin,
+    After.Tax.ROE,
+    Total.Revenue,
+    Current.Ratio
   ) |>
   drop_na()
 
-# build the LR model
-model = lm(annual_return ~ `Earnings.Per.Share` + `Profit.Margin` + `Operating.Margin` + `After.Tax.ROE` + `Total.Revenue` + `Current.Ratio`,
-           data = data_model)
+# ---- Fit the linear regression model -------------------------------------------
+model <- lm(
+  annual_return ~ Earnings.Per.Share + Profit.Margin + Operating.Margin +
+    After.Tax.ROE + Total.Revenue + Current.Ratio,
+  data = data_model
+)
 
 summary(model)
 
-# now ill turn this into a clean table that i can present using gtsummary
-
-tbl_regression(model,
-               label = list(
-                 Earnings.Per.Share ~ "Earnings Per Share",
-                 Profit.Margin ~ "Profit Margin",
-                 Operating.Margin ~ "Operating Margin",
-                 After.Tax.ROE ~ "Return on Equity",
-                 Total.Revenue ~ "Total Revenue",
-                 Current.Ratio ~ "Current Ratio"
-               )) |>
+# ---- Regression table (gtsummary) ------------------------------------------------
+tbl_regression(
+  model,
+  label = list(
+    Earnings.Per.Share ~ "Earnings Per Share",
+    Profit.Margin ~ "Profit Margin",
+    Operating.Margin ~ "Operating Margin",
+    After.Tax.ROE ~ "Return on Equity",
+    Total.Revenue ~ "Total Revenue",
+    Current.Ratio ~ "Current Ratio"
+  )
+) |>
   bold_p(t = 0.05) |>
   bold_labels() |>
   add_significance_stars() |>
-  modify_header( label = "Financial Indicator") |>
+  modify_header(label = "Financial Indicator") |>
   modify_caption("Linear Regression of Predictors of Annual Stock Return")
 
-
-# scatter plot of EPS vs Annual return
-
-ggplot(data_model|>
-         filter(Earnings.Per.Share > -30,
-                Earnings.Per.Share < 30,
-                annual_return > -50,
-                annual_return < 100),
-       aes(x = Earnings.Per.Share, y = annual_return)) +
+# ---- Plot 1: EPS vs. annual return -----------------------------------------------
+ggplot(
+  data_model |>
+    filter(
+      Earnings.Per.Share > -30, Earnings.Per.Share < 30,
+      annual_return > -50, annual_return < 100
+    ),
+  aes(x = Earnings.Per.Share, y = annual_return)
+) +
   geom_point(alpha = 0.2, color = "steelblue", size = 1.5) +
   geom_density_2d(color = "orange", alpha = 1) +
   geom_smooth(method = "lm", color = "red", se = TRUE) +
   geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
   labs(
-    title = "Does Higher EPS Predict Better Returns",
+    title = "Does Higher EPS Predict Better Returns?",
     subtitle = "Each dot equals one S&P 500 company in a given year (2010-2016)",
     x = "Earnings Per Share (USD)",
     y = "Annual Return (%)"
@@ -108,15 +116,15 @@ ggplot(data_model|>
     plot.subtitle = element_text(color = "gray40", size = 10)
   )
 
+# ---- Plot 2: residuals (how far off were the predictions?) ------------------------
+data_model$fitted <- fitted(model)
+data_model$residuals <- residuals(model)
 
-# residual plot (how well does our model fit)
-data_model$fitted = fitted(model)
-data_model$residuals = residuals(model)
-
-ggplot(data_model |>
-         filter(fitted > 5, fitted < 25,
-         residuals > -75, residuals < 100),
-         aes(x = fitted, y = residuals)) +
+ggplot(
+  data_model |>
+    filter(fitted > 5, fitted < 25, residuals > -75, residuals < 100),
+  aes(x = fitted, y = residuals)
+) +
   geom_point(alpha = 0.2, color = "steelblue", size = 1.5) +
   geom_hline(yintercept = 0, color = "red", linetype = "dashed", linewidth = 0.8) +
   geom_smooth(se = FALSE, color = "orange", linewidth = 1) +
@@ -133,29 +141,33 @@ ggplot(data_model |>
     plot.subtitle = element_text(color = "gray40", size = 10)
   )
 
-
-# coefficient plot
-
-tidy(model) %>%
+# ---- Plot 3: coefficient plot (which indicators matter?) ----------------------------
+tidy(model) |>
   filter(term != "(Intercept)") |>
-  mutate(term = recode(term,
-                       "Earnings.Per.Share" = "Earnings Per Share",
-                       "Profit.Margin" = "Profit Margin",
-                       "Operating.Margin" = "Operating Margin",
-                       "After.Tax.ROE" = "Return on Equity",
-                       "Total.Revenue" = "Total Revenue",
-                       "Current.Ratio" = "Current Ratio"
-  ),
-  significant = p.value < 0.05) |>
+  mutate(
+    term = recode(
+      term,
+      "Earnings.Per.Share" = "Earnings Per Share",
+      "Profit.Margin" = "Profit Margin",
+      "Operating.Margin" = "Operating Margin",
+      "After.Tax.ROE" = "Return on Equity",
+      "Total.Revenue" = "Total Revenue",
+      "Current.Ratio" = "Current Ratio"
+    ),
+    significant = p.value < 0.05
+  ) |>
   ggplot(aes(x = reorder(term, estimate), y = estimate)) +
   geom_col(aes(fill = significant), show.legend = TRUE) +
-  geom_errorbar(aes(ymin = estimate - std.error,
-                    ymax = estimate + std.error),
-                width = 0.3) +
+  geom_errorbar(
+    aes(ymin = estimate - std.error, ymax = estimate + std.error),
+    width = 0.3
+  ) +
   coord_flip() +
-  scale_fill_manual(values = c("gray70", "steelblue"),
-                    labels = c("Not Significant", "Significant"),
-                    name = "") +
+  scale_fill_manual(
+    values = c("gray70", "steelblue"),
+    labels = c("Not Significant", "Significant"),
+    name = ""
+  ) +
   labs(
     title = "Which Financial Indicators Actually Matter?",
     subtitle = "Longer bars = stronger effect on annual stock return",
@@ -169,13 +181,3 @@ tidy(model) %>%
     plot.subtitle = element_text(color = "gray40", size = 10),
     legend.position = "top"
   )
-  
-  
-
-
-
-
-
-
-
-
